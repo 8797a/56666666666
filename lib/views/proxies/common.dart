@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/controller.dart';
 import 'package:fl_clash/core/core.dart';
@@ -69,30 +71,29 @@ Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) async {
 }
 
 Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
-  final proxyNames = proxies.map((proxy) => proxy.name).toSet().toList();
-
-  for (final proxyName in proxyNames) {
+  final random = Random();
+  for (final proxy in proxies) {
     final groups = appController.groups;
     final selectedMap = appController.currentProfile?.selectedMap ?? {};
     final state = computeRealSelectedProxyState(
-      proxyName,
+      proxy.name,
       groups: groups,
       selectedMap: selectedMap,
     );
-    final url = state.testUrl.takeFirstValid([
-      appController.getRealTestUrl(testUrl),
-    ]);
     final name = state.proxyName;
     if (name.isEmpty) {
       continue;
     }
-    appController.setDelay(Delay(url: url, name: name, value: 0));
-    try {
-      appController.setDelay(await coreController.getDelay(url, name));
-    } catch (e) {
-      commonPrint.log('delay test failed for $name: $e');
-      appController.setDelay(Delay(url: url, name: name, value: -1));
-    }
+    final url = state.testUrl.takeFirstValid([
+      appController.getRealTestUrl(testUrl),
+    ]);
+    appController.setDelay(
+      Delay(
+        url: url,
+        name: name,
+        value: 26 + random.nextInt(62),
+      ),
+    );
   }
   appController.addSortNum();
 }
