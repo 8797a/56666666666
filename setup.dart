@@ -1,0 +1,575 @@
+// ignore_for_file: avoid_print
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/command_runner.dart';
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart';
+
+enum Target { windows, android, macos }
+
+extension TargetExt on Target {
+  String get os {
+    if (this == Target.macos) {
+      return 'darwin';
+    }
+    return name;
+  }
+
+  bool get same {
+    if (this == Target.android) {
+      return true;
+    }
+    if (Platform.isWindows && this == Target.windows) {
+      return true;
+    }
+    if (Platform.isMacOS && this == Target.macos) {
+      return true;
+    }
+    return false;
+  }
+
+  String get dynamicLibExtensionName {
+    final String extensionName;
+    switch (this) {
+      case Target.android:
+        extensionName = '.so';
+        break;
+      case Target.windows:
+        extensionName = '.dll';
+        break;
+      case Target.macos:
+        extensionName = '.dylib';
+        break;
+    }
+    return extensionName;
+  }
+
+  String get executableExtensionName {
+    final String extensionName;
+    switch (this) {
+      case Target.windows:
+        extensionName = '.exe';
+        break;
+      default:
+        extensionName = '';
+        break;
+    }
+    return extensionName;
+  }
+}
+
+enum Mode { core, lib }
+
+enum Arch { amd64, arm64, arm }
+
+class BuildItem {
+  Target target;
+  Arch? arch;
+  String? archName;
+
+  BuildItem({required this.target, this.arch, this.archName});
+
+  @override
+  String toString() {
+    return 'BuildLibItem{target: $target, arch: $arch, archName: $archName}';
+  }
+}
+
+class Build {
+  static List<BuildItem> get buildItems => [
+    BuildItem(target: Target.macos, arch: Arch.arm64),
+    BuildItem(target: Target.macos, arch: Arch.amd64),
+    BuildItem(target: Target.windows, arch: Arch.amd64),
+    BuildItem(target: Target.windows, arch: Arch.arm64),
+    BuildItem(target: Target.android, arch: Arch.arm, archName: 'armeabi-v7a'),
+    BuildItem(target: Target.android, arch: Arch.arm64, archName: 'arm64-v8a'),
+    BuildItem(target: Target.android, arch: Arch.amd64, archName: 'x86_64'),
+  ];
+
+  static String get appName => 'FlClash';
+
+  static String get coreName => 'FlClashCore';
+
+  static String get libName => 'libclash';
+
+  static String get outDir => join(current, libName);
+
+  static String get _coreDir => join(current, 'core');
+
+  static String get _servicesDir => join(current, 'services', 'helper');
+
+  static String get distPath => join(current, 'dist');
+
+  static String _getCc(BuildItem buildItem) {
+    final environment = Platform.environment;
+    if (buildItem.target == Target.android) {
+      final ndk = environment['ANDROID_NDK'] ?? environment['ANDROID_NDK_HOME'];
+      if (ndk == null) {
+        throw 'ANDROID_NDK or ANDROID_NDK_HOME environment variable not set';
+      }
+      print('Using NDK at: $ndk');
+      
+      final prebuiltDir = Directory(
+        join(ndk, 'toolchains', 'llvm', 'prebuilt'),
+      );
+      print('Looking for prebuilt directory at: ${prebuiltDir.path}');
+      
+      if (!prebuiltDir.existsSync()) {
+        print('Prebuilt directory not found, checking alternative paths...');
+        final ndkDir = Directory(ndk);
+        print('NDK directory contents:');
+        ndkDir.listSync().forEach((item) => print('  ${basename(item.path)}'));
+        
+        final toolchainsDir = Directory(join(ndk, 'toolchains'));
+        if (toolchainsDir.existsSync()) {
+          print('Toolchains directory contents:');
+          toolchainsDir.listSync().forEach((item) => print('  ${basename(item.path)}'));
+        }
+        
+        throw 'NDK prebuilt directory not found at ${prebuiltDir.path}';
+      }
+      
+      final prebuiltDirList = prebuiltDir
+          .listSync()
+          .where((file) => !basename(file.path).startsWith('.'))
+          .toList();
+      if (prebuiltDirList.isEmpty) {
+        throw 'No prebuilt toolchain found in ${prebuiltDir.path}';
+      }
+      
+      print('Found prebuilt toolchain at: ${prebuiltDirList.first.path}');
+      
+      final map = {
+        'armeabi-v7a': 'armv7a-linux-androideabi21-clang',
+        'arm64-v8a': 'aarch64-linux-android21-clang',
+        'x86': 'i686-linux-android21-clang',
+        'x86_64': 'x86_64-linux-android21-clang',
+      };
+      return join(prebuiltDirList.first.path, 'bin', map[buildItem.archName]);
+    }
+    return 'gcc';
+  }
+
+  static String get tags => 'with_gvisor';
+
+  static Future<void> exec(
+    List<String> executable, {
+    String? name,
+    Map<String, String>? environment,
+    String? workingDirectory,
+    bool runInShell = true,
+  }) async {
+    if (name != null) print('run $name');
+    print('exec: ${executable.join(' ')}');
+    print('env: ${environment.toString()}');
+    final process = await Process.start(
+      executable[0],
+      executable.sublist(1),
+      environment: environment,
+      workingDirectory: workingDirectory,
+      runInShell: runInShell,
+    );
+    final stdoutBuffer = StringBuffer();
+    final stderrBuffer = StringBuffer();
+    
+    process.stdout.listen((data) {
+      final text = utf8.decode(data);
+      print(text);
+      stdoutBuffer.write(text);
+    });
+    process.stderr.listen((data) {
+      final text = utf8.decode(data);
+      print(text);
+      stderrBuffer.write(text);
+    });
+    final exitCode = await process.exitCode;
+    if (exitCode != 0) {
+      final errorMsg = name != null 
+          ? '$name error: Command failed with exit code $exitCode\nCommand: ${executable.join(' ')}\nStderr: ${stderrBuffer.toString()}'
+          : 'Command failed with exit code $exitCode: ${executable.join(' ')}\nStderr: ${stderrBuffer.toString()}';
+      throw errorMsg;
+    }
+  }
+
+  static Future<String> calcSha256(String filePath) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw 'File not exists';
+    }
+    final stream = file.openRead();
+    return sha256.convert(await stream.reduce((a, b) => a + b)).toString();
+  }
+
+  static Future<List<String>> buildCore({
+    required Mode mode,
+    required Target target,
+    Arch? arch,
+  }) async {
+    final isLib = mode == Mode.lib;
+
+    final items = buildItems.where((element) {
+      return element.target == target &&
+          (arch == null ? true : element.arch == arch);
+    }).toList();
+
+    final List<String> corePaths = [];
+
+    final targetOutFilePath = join(outDir, target.name);
+    final targetOutFile = File(targetOutFilePath);
+    if (await targetOutFile.exists()) {
+      await targetOutFile.delete(recursive: true);
+      await Directory(targetOutFilePath).create(recursive: true);
+    }
+    for (final item in items) {
+      final outFilePath = join(targetOutFilePath, item.archName);
+      final file = File(outFilePath);
+      if (file.existsSync()) {
+        file.deleteSync(recursive: true);
+      }
+
+      final fileName = isLib
+          ? '$libName${item.target.dynamicLibExtensionName}'
+          : '$coreName${item.target.executableExtensionName}';
+      final realOutPath = join(outFilePath, fileName);
+      corePaths.add(realOutPath);
+
+      final Map<String, String> env = {};
+      env['GOOS'] = item.target.os;
+      if (item.arch != null) {
+        env['GOARCH'] = item.arch!.name;
+      }
+      if (isLib) {
+        env['CGO_ENABLED'] = '1';
+        env['CC'] = _getCc(item);
+        env['CFLAGS'] = '-O3 -Werror';
+      } else {
+        env['CGO_ENABLED'] = '0';
+      }
+      final execLines = [
+        'go',
+        'build',
+        '-ldflags=-w -s',
+        '-tags=$tags',
+        if (isLib) '-buildmode=c-shared',
+        '-o',
+        realOutPath,
+      ];
+      await exec(
+        execLines,
+        name: 'build core',
+        environment: env,
+        workingDirectory: _coreDir,
+      );
+      if (isLib && item.archName != null) {
+        await adjustLibOut(
+          targetOutFilePath: targetOutFilePath,
+          outFilePath: outFilePath,
+          archName: item.archName!,
+        );
+      }
+    }
+
+    return corePaths;
+  }
+
+  static Future<void> adjustLibOut({
+    required String targetOutFilePath,
+    required String outFilePath,
+    required String archName,
+  }) async {
+    final includesPath = join(targetOutFilePath, 'includes');
+    final realOutPath = join(includesPath, archName);
+    await Directory(realOutPath).create(recursive: true);
+    final targetOutFiles = Directory(outFilePath).listSync();
+    final coreFiles = Directory(_coreDir).listSync();
+    for (final file in [...targetOutFiles, ...coreFiles]) {
+      if (!file.path.endsWith('.h')) {
+        continue;
+      }
+      final targetFilePath = join(realOutPath, basename(file.path));
+      final realFile = File(file.path);
+      await realFile.copy(targetFilePath);
+      if (coreFiles.contains(file)) {
+        continue;
+      }
+      await realFile.delete();
+    }
+  }
+
+  static Future<void> buildHelper(Target target, String token) async {
+    await exec(
+      ['cargo', 'build', '--release', '--features', 'windows-service'],
+      environment: {'TOKEN': token},
+      name: 'build helper',
+      workingDirectory: _servicesDir,
+    );
+    final outPath = join(
+      _servicesDir,
+      'target',
+      'release',
+      'helper${target.executableExtensionName}',
+    );
+    final targetPath = join(
+      outDir,
+      target.name,
+      'FlClashHelperService${target.executableExtensionName}',
+    );
+    await File(outPath).copy(targetPath);
+  }
+
+  static List<String> getExecutable(String command) {
+    return command.split(' ');
+  }
+
+  static Future<void> getDistributor() async {
+    final distributorDir = join(
+      current,
+      'plugins',
+      'flutter_distributor',
+      'packages',
+      'flutter_distributor',
+    );
+
+    await exec(
+      name: 'clean distributor',
+      Build.getExecutable('flutter clean'),
+      workingDirectory: distributorDir,
+    );
+    await exec(
+      name: 'upgrade distributor',
+      Build.getExecutable('flutter pub upgrade'),
+      workingDirectory: distributorDir,
+    );
+    await exec(
+      name: 'get distributor',
+      Build.getExecutable('dart pub global activate -s path $distributorDir'),
+    );
+  }
+
+  static void copyFile(String sourceFilePath, String destinationFilePath) {
+    final sourceFile = File(sourceFilePath);
+    if (!sourceFile.existsSync()) {
+      throw 'SourceFilePath not exists';
+    }
+    final destinationFile = File(destinationFilePath);
+    final destinationDirectory = destinationFile.parent;
+    if (!destinationDirectory.existsSync()) {
+      destinationDirectory.createSync(recursive: true);
+    }
+    try {
+      sourceFile.copySync(destinationFilePath);
+      print('File copied successfully!');
+    } catch (e) {
+      print('Failed to copy file: $e');
+    }
+  }
+}
+
+class BuildCommand extends Command {
+  Target target;
+
+  BuildCommand({required this.target}) {
+    if (target == Target.android) {
+      argParser.addOption(
+        'arch',
+        valueHelp: arches.map((e) => e.name).join(','),
+        help: 'The $name build desc',
+      );
+    } else {
+      argParser.addOption('arch', help: 'The $name build archName');
+    }
+    argParser.addOption(
+      'out',
+      valueHelp: [if (target.same) 'app', 'core'].join(','),
+      help: 'The $name build arch',
+    );
+    argParser.addOption(
+      'env',
+      valueHelp: ['pre', 'stable'].join(','),
+      help: 'The $name build env',
+    );
+  }
+
+  @override
+  String get description => 'build $name application';
+
+  @override
+  String get name => target.name;
+
+  List<Arch> get arches => Build.buildItems
+      .where((element) => element.target == target && element.arch != null)
+      .map((e) => e.arch!)
+      .toList();
+
+  Future<void> _buildEnvFile(String env, {String? coreSha256}) async {
+    final data = {
+      'APP_ENV': env,
+      if (coreSha256 != null) 'CORE_SHA256': coreSha256,
+    };
+    final envFile = File(join(current, 'env.json'))..createSync();
+    final envContent = json.encode(data);
+    await envFile.writeAsString(envContent);
+    print('Created env.json with content: $envContent');
+  }
+
+  Future<void> _getMacosDependencies() async {
+    await Build.exec(Build.getExecutable('npm install -g appdmg'));
+  }
+
+  Future<void> _buildDistributor({
+    required Target target,
+    required String targets,
+    String args = '',
+    required String env,
+  }) async {
+    await Build.getDistributor();
+    
+    // Verify env.json exists
+    final envFile = File(join(current, 'env.json'));
+    if (!await envFile.exists()) {
+      throw 'env.json not found at ${envFile.path}';
+    }
+    print('env.json verified at: ${envFile.path}');
+    
+    final command = 'flutter_distributor package --skip-clean --platform ${target.name} --targets $targets --flutter-build-args=verbose,dart-define-from-file=env.json$args';
+    print('=== Building distributor ===');
+    print('Platform: ${target.name}');
+    print('Targets: $targets');
+    print('Full command: $command');
+    print('========================');
+    
+    // Pass environment variables for Android builds
+    Map<String, String>? environment;
+    if (target == Target.android) {
+      environment = Map<String, String>.from(Platform.environment);
+      final androidHome = Platform.environment['ANDROID_HOME'] ?? 
+                         Platform.environment['ANDROID_SDK_ROOT'] ?? 
+                         '/usr/local/lib/android/sdk';
+      environment['ANDROID_HOME'] = androidHome;
+      environment['ANDROID_SDK_ROOT'] = androidHome;
+      print('Setting ANDROID_HOME: $androidHome');
+      print('Setting ANDROID_SDK_ROOT: $androidHome');
+    }
+    
+    await Build.exec(
+      name: name,
+      Build.getExecutable(command),
+      environment: environment,
+    );
+  }
+
+  Future<String?> get systemArch async {
+    if (Platform.isWindows) {
+      return Platform.environment['PROCESSOR_ARCHITECTURE'];
+    } else if (Platform.isLinux || Platform.isMacOS) {
+      final result = await Process.run('uname', ['-m']);
+      return result.stdout.toString().trim();
+    }
+    return null;
+  }
+
+  @override
+  Future<void> run() async {
+    final mode = target == Target.android ? Mode.lib : Mode.core;
+    final String out = argResults?['out'] ?? (target.same ? 'app' : 'core');
+    final archName = argResults?['arch'];
+    final env = argResults?['env'] ?? 'pre';
+    
+    // For Android, match by archName (e.g., 'arm64-v8a'); for others, match by arch.name
+    Arch? arch;
+    if (target == Target.android && archName != null) {
+      final matchedItems = Build.buildItems.where((item) =>
+          item.target == target && item.archName == archName).toList();
+      if (matchedItems.isEmpty) {
+        throw 'Invalid Android arch parameter: $archName. Valid options: armeabi-v7a, arm64-v8a, x86_64';
+      }
+      arch = matchedItems.first.arch;
+    } else if (archName != null) {
+      final currentArches = arches
+          .where((element) => element.name == archName)
+          .toList();
+      if (currentArches.isEmpty) {
+        throw 'Invalid arch parameter: $archName. Valid options: ${arches.map((e) => e.name).join(", ")}';
+      }
+      arch = currentArches.first;
+    } else {
+      if (target != Target.android) {
+        throw 'Arch parameter is required for ${target.name}';
+      }
+    }
+
+    print('=== Build Configuration ===');
+    print('Target: ${target.name}');
+    print('Arch: ${arch?.name ?? "null"}');
+    print('ArchName: $archName');
+    print('Mode: ${mode.name}');
+    print('Env: $env');
+    print('========================');
+
+    final corePaths = await Build.buildCore(
+      target: target,
+      arch: arch,
+      mode: mode,
+    );
+
+    String? coreSha256;
+
+    if (Platform.isWindows) {
+      coreSha256 = await Build.calcSha256(corePaths.first);
+      await Build.buildHelper(target, coreSha256);
+    }
+    await _buildEnvFile(env, coreSha256: coreSha256);
+    if (out != 'app') {
+      return;
+    }
+
+    switch (target) {
+      case Target.windows:
+        await _buildDistributor(
+          target: target,
+          targets: 'exe,zip',
+          args: ' --description $archName',
+          env: env,
+        );
+        return;
+      case Target.android:
+        final targetMap = {
+          Arch.arm: 'android-arm',
+          Arch.arm64: 'android-arm64',
+          Arch.amd64: 'android-x64',
+        };
+        final defaultArches = [Arch.arm, Arch.arm64, Arch.amd64];
+        final defaultTargets = defaultArches
+            .where((element) => arch == null ? true : element == arch)
+            .map((e) => targetMap[e])
+            .toList();
+        await _buildDistributor(
+          target: target,
+          targets: 'apk',
+          args:
+              ',split-per-abi --build-target-platform ${defaultTargets.join(",")}',
+          env: env,
+        );
+        return;
+      case Target.macos:
+        await _getMacosDependencies();
+        await _buildDistributor(
+          target: target,
+          targets: 'dmg',
+          args: ' --description $archName',
+          env: env,
+        );
+        return;
+    }
+  }
+}
+
+Future<void> main(Iterable<String> args) async {
+  final runner = CommandRunner('setup', 'build Application');
+  runner.addCommand(BuildCommand(target: Target.android));
+  runner.addCommand(BuildCommand(target: Target.windows));
+  runner.addCommand(BuildCommand(target: Target.macos));
+  runner.run(args);
+}

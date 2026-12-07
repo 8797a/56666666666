@@ -1,0 +1,149 @@
+name: Build Windows and Android Client
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows amd64
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: core/go.sum
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Build core and helper
+        run: dart setup.dart windows --arch amd64 --out core --env stable
+
+      - name: Build Windows app
+        shell: pwsh
+        run: |
+          Remove-Item -LiteralPath 'build\windows' -Recurse -Force -ErrorAction SilentlyContinue
+          flutter build windows --release --dart-define-from-file=env.json
+
+      - name: Collect Windows artifacts
+        shell: pwsh
+        run: |
+          $release = 'build\windows\x64\runner\Release'
+          if (-not (Test-Path -LiteralPath $release)) {
+            Write-Host 'Windows build output not found. Current build tree:'
+            Get-ChildItem -LiteralPath 'build' -Recurse -File -ErrorAction SilentlyContinue |
+              Select-Object FullName, Length | Out-String -Width 240
+            throw "Windows build output not found: $release"
+          }
+
+          New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
+          Copy-Item -Path "$release\*" -Destination 'artifacts' -Recurse -Force
+          Compress-Archive -Path "$release\*" -DestinationPath 'artifacts\FlClash-Windows-amd64.zip' -Force
+          Get-ChildItem -LiteralPath 'artifacts' -Recurse -File |
+            Select-Object FullName, Length | Out-String -Width 240
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-Windows-amd64
+          path: artifacts/**
+          if-no-files-found: error
+          retention-days: 30
+
+  build-android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: core/go.sum
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1"
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+          link-to-sdk: true
+
+      - name: Get Flutter dependencies
+        run: flutter pub get
+
+      - name: Build native core for all Android ABIs
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: dart setup.dart android --out core --env stable
+
+      - name: Build Android APKs
+        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64,android-x64 --dart-define-from-file=env.json
+
+      - name: Collect Android artifacts
+        run: |
+          mkdir -p artifacts
+          cp build/app/outputs/flutter-apk/*.apk artifacts/
+          ls -lh artifacts
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlClash-Android
+          path: artifacts/*.apk
+          if-no-files-found: error
+          retention-days: 30
