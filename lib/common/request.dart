@@ -41,6 +41,8 @@ class Request {
         client.userAgent = appController.ua;
         client.findProxy = (_) => 'DIRECT';
         client.badCertificateCallback = (_, _, _) => true;
+        client.connectionFactory = (uri, proxyHost, proxyPort) =>
+            startIpv4Connection(uri, proxyHost, proxyPort);
         return client;
       },
     );
