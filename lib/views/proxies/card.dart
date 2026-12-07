@@ -60,7 +60,8 @@ class ProxyCard extends StatelessWidget {
                 : GestureDetector(
                     onTap: _handleTestCurrentDelay,
                     child: Text(
-                      delay > 0 ? '$displayDelay ms' : 'Timeout',
+                      delay > 0 ? '$displayDelay ms' : '哎哟刷新失败了，请重新刷新或重新订阅一次',
+                      maxLines: 1,
                       style: context.textTheme.labelSmall?.copyWith(
                         overflow: TextOverflow.ellipsis,
                         color: utils.getDelayColor(displayDelay),
@@ -115,6 +116,21 @@ class ProxyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (proxy.type == proxyHintType) {
+      return CommonCard(
+        key: key,
+        child: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: EmojiText(
+            proxy.name,
+            maxLines: type == ProxyCardType.min ? 1 : 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.textTheme.bodyMedium,
+          ),
+        ),
+      );
+    }
     final measure = globalState.measure;
     final delayText = _buildDelayText();
     final proxyNameText = _buildProxyNameText(context);

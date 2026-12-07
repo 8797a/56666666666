@@ -136,7 +136,7 @@ class _ProxiesListViewState extends State<ProxiesListView> {
         const SizedBox(height: 8),
       ]);
       if (isExpand) {
-        final proxies = group.all;
+        final proxies = getDisplayProxies(group);
         final chunks = proxies.chunks(columns);
         final rows = chunks
             .map<Widget>((proxies) {
@@ -258,14 +258,11 @@ class _ProxiesListViewState extends State<ProxiesListView> {
   void _scrollToGroupSelected(String groupName) {
     final currentInitOffset = _getGroupOffset(groupName);
     final currentGroups = appController.getCurrentGroups();
-    final proxies = currentGroups.getGroup(groupName)?.all;
+    final proxies = getDisplayProxies(currentGroups.getGroup(groupName));
     _jumpTo(
       currentInitOffset +
           8 +
-          getScrollToSelectedOffset(
-            groupName: groupName,
-            proxies: proxies ?? [],
-          ),
+          getScrollToSelectedOffset(groupName: groupName, proxies: proxies),
     );
   }
 
@@ -411,7 +408,8 @@ class _ListHeaderState extends State<ListHeader> {
   Future<void> _delayTest() async {
     if (isLock) return;
     isLock = true;
-    await delayTest(widget.group.all, widget.group.testUrl);
+    final proxies = getTestableProxies(widget.group);
+    await delayTest(proxies, widget.group.testUrl);
     isLock = false;
   }
 

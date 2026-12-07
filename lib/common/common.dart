@@ -34,6 +34,7 @@ export 'picker.dart';
 export 'plan_limit.dart';
 export 'preferences.dart';
 export 'profile_crypto.dart';
+export 'proxy_hint.dart';
 export 'print.dart';
 export 'protocol.dart';
 export 'proxy.dart';

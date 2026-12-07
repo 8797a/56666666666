@@ -1,5 +1,4 @@
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -14,25 +13,11 @@ class NetworkDetection extends ConsumerStatefulWidget {
 }
 
 class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
-  String _countryCodeToEmoji(String countryCode) {
-    final String code = countryCode.toUpperCase();
-    if (code.length != 2) {
-      return countryCode;
-    }
-    final int firstLetter = code.codeUnitAt(0) - 0x41 + 0x1F1E6;
-    final int secondLetter = code.codeUnitAt(1) - 0x41 + 0x1F1E6;
-    return String.fromCharCode(firstLetter) + String.fromCharCode(secondLetter);
-  }
-
   @override
   Widget build(BuildContext context) {
     final networkDetection = ref.watch(networkDetectionProvider);
     final ipInfo = networkDetection.ipInfo;
     final isLoading = networkDetection.isLoading;
-    final emojiTextStyle = context.textTheme.titleMedium?.toLight.copyWith(
-      fontFamily: FontFamily.twEmoji.value,
-    );
-    final titleTextStyle = context.colorScheme.onSurfaceVariant;
     final descTextStyle = context.textTheme.titleSmall?.copyWith(
       color: context.colorScheme.onSurfaceVariant,
     );
@@ -49,13 +34,6 @@ class _NetworkDetectionState extends ConsumerState<NetworkDetection> {
               child: Row(
                 mainAxisSize: MainAxisSize.max,
                 children: [
-                  ipInfo != null
-                      ? Text(
-                          _countryCodeToEmoji(ipInfo.countryCode),
-                          style: emojiTextStyle,
-                        )
-                      : Icon(Icons.network_check, color: titleTextStyle),
-                  const SizedBox(width: 8),
                   Flexible(
                     flex: 1,
                     child: TooltipText(

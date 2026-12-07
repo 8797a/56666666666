@@ -2,6 +2,8 @@ import 'package:collection/collection.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_writer/yaml_writer.dart';
 
+import 'proxy_hint.dart';
+
 class EdgeProfileMergeException implements Exception {
   const EdgeProfileMergeException(this.message);
 
@@ -232,6 +234,7 @@ class _ParsedProfile {
       );
     }
     final proxies = <Map<String, Object?>>[];
+    final realProxiesRaw = <Object?>[];
     for (final item in proxiesRaw) {
       final proxy = _asStringMap(item);
       if (proxy == null || _asString(proxy['name']).isEmpty) {
@@ -239,8 +242,18 @@ class _ParsedProfile {
           'Edge "${source.name}" contains an invalid proxy node.',
         );
       }
+      if (isProxyHintName(_asString(proxy['name']))) {
+        continue;
+      }
       proxies.add(proxy);
+      realProxiesRaw.add(item);
     }
+    if (proxies.isEmpty) {
+      throw EdgeProfileMergeException(
+        'Edge "${source.name}" returned no usable proxy nodes.',
+      );
+    }
+    config['proxies'] = realProxiesRaw;
 
     final groupsRaw = config['proxy-groups'];
     final groups = <Map<String, Object?>>[];

@@ -61,7 +61,7 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
   Future<void> delayTestCurrentGroup() async {
     final currentGroupName = appController.getCurrentGroupName();
     final currentState = _keyMap[currentGroupName]?.currentState;
-    await delayTest(currentState?.currentProxies ?? [], currentState?.testUrl);
+    await delayTest(currentState?.testableProxies ?? [], currentState?.testUrl);
   }
 
   Widget _buildMoreButton() {
@@ -281,6 +281,7 @@ class _ProxyGroupViewState extends ConsumerState<ProxyGroupView> {
   late final ScrollController _controller;
 
   List<Proxy> currentProxies = [];
+  List<Proxy> testableProxies = [];
   String? testUrl;
 
   @override
@@ -326,9 +327,10 @@ class _ProxyGroupViewState extends ConsumerState<ProxyGroupView> {
   @override
   Widget build(BuildContext context) {
     final group = widget.group;
-    final proxies = group.all;
+    final proxies = getDisplayProxies(group);
     testUrl = group.testUrl;
     currentProxies = proxies;
+    testableProxies = getTestableProxies(group);
     return CommonScrollBar(
       controller: _controller,
       child: GridView.builder(

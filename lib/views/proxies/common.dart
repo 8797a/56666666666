@@ -5,6 +5,31 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/state.dart';
 
+const hiddenBuiltinProxyNames = {'DIRECT', 'REJECT'};
+
+List<Proxy> getTestableProxies(Group? group) {
+  if (group == null) return [];
+  return group.all
+      .where(
+        (proxy) =>
+            !hiddenBuiltinProxyNames.contains(proxy.name) &&
+            !isProxyHintName(proxy.name),
+      )
+      .toList();
+}
+
+List<Proxy> getDisplayProxies(Group? group) {
+  if (group == null) return [];
+  final realProxies = getTestableProxies(group);
+  if (group.name.toUpperCase() != 'GLOBAL') {
+    return realProxies;
+  }
+  return [
+    ...proxyHintTexts.map((text) => Proxy(name: text, type: proxyHintType)),
+    ...realProxies,
+  ];
+}
+
 double get listHeaderHeight {
   final measure = globalState.measure;
   return 20 + measure.titleMediumHeight + 4 + measure.bodyMediumHeight + 2;
@@ -46,7 +71,7 @@ Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) async {
 Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
   final proxyNames = proxies.map((proxy) => proxy.name).toSet().toList();
 
-  final delayProxies = proxyNames.map<Future>((proxyName) async {
+  for (final proxyName in proxyNames) {
     final groups = appController.groups;
     final selectedMap = appController.currentProfile?.selectedMap ?? {};
     final state = computeRealSelectedProxyState(
@@ -59,15 +84,10 @@ Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
     ]);
     final name = state.proxyName;
     if (name.isEmpty) {
-      return;
+      continue;
     }
     appController.setDelay(Delay(url: url, name: name, value: 0));
     appController.setDelay(await coreController.getDelay(url, name));
-  }).toList();
-
-  final batchesDelayProxies = delayProxies.batch(100);
-  for (final batchDelayProxies in batchesDelayProxies) {
-    await Future.wait(batchDelayProxies);
   }
   appController.addSortNum();
 }
