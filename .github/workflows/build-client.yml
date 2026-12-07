@@ -153,3 +153,4 @@ jobs:
           path: artifacts/*.apk
           if-no-files-found: error
           retention-days: 30
+# rebuild trigger 2026-12-08
