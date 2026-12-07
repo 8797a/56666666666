@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/common.dart';
@@ -16,6 +17,7 @@ class AnnouncementService {
   Timer? _repeatTimer;
   bool _isCheckingRepeats = false;
   final Set<String> _showingAnnouncements = {};
+  static const _announcementCacheKey = 'announcement_cache_v1';
 
   Future<void> showForTrigger(
     String trigger, {
@@ -76,14 +78,56 @@ class AnnouncementService {
         )
           .timeout(const Duration(seconds: 10));
       final rawAnnouncements = response.data?['announcements'];
-      if (rawAnnouncements is! List) return [];
-      return rawAnnouncements.whereType<Map>().map((item) {
-        return item.map((key, value) => MapEntry(key.toString(), value));
-      }).where((item) {
-        return item['title'] is String && item['content'] is String;
-      }).toList();
+      if (rawAnnouncements is! List) {
+        throw const FormatException('Announcement payload is missing a list.');
+      }
+      final announcements = _normalizeAnnouncements(rawAnnouncements);
+      if (rawAnnouncements.isNotEmpty && announcements.isEmpty) {
+        throw const FormatException(
+          'Announcement payload contains no valid items.',
+        );
+      }
+      // Refresh the local copy only after a complete, valid response.
+      await _saveCachedAnnouncements(announcements);
+      return announcements;
     } catch (error) {
       commonPrint.log('load announcements failed: $error');
+      return _loadCachedAnnouncements();
+    }
+  }
+
+  List<Map<String, dynamic>> _normalizeAnnouncements(Iterable<dynamic> raw) {
+    return raw.whereType<Map>().map((item) {
+      return item.map((key, value) => MapEntry(key.toString(), value));
+    }).where((item) {
+      return item['title'] is String && item['content'] is String;
+    }).toList();
+  }
+
+  Future<void> _saveCachedAnnouncements(
+    List<Map<String, dynamic>> announcements,
+  ) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        _announcementCacheKey,
+        jsonEncode(announcements),
+      );
+    } catch (error) {
+      commonPrint.log('save announcements cache failed: $error');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _loadCachedAnnouncements() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final raw = preferences.getString(_announcementCacheKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return _normalizeAnnouncements(decoded);
+    } catch (error) {
+      commonPrint.log('load announcements cache failed: $error');
       return [];
     }
   }

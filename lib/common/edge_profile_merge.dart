@@ -193,6 +193,16 @@ Map<String, Object?> _withGlobalOnly(Map<String, Object?> config) {
   normalized.remove('sub-rules');
   normalized['mode'] = 'global';
   normalized['rules'] = ['MATCH,GLOBAL'];
+
+  // Subscription profiles are IPv4-only by design. Force it here so an edge
+  // YAML that ships `ipv6: true` (or an IPv6 DNS block) cannot re-enable IPv6
+  // for the generated profile.
+  normalized['ipv6'] = false;
+  final dns = _asStringMap(normalized['dns']);
+  if (dns != null) {
+    dns['ipv6'] = false;
+    normalized['dns'] = dns;
+  }
   return normalized;
 }
 
