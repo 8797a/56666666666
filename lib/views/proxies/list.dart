@@ -408,9 +408,12 @@ class _ListHeaderState extends State<ListHeader> {
   Future<void> _delayTest() async {
     if (isLock) return;
     isLock = true;
-    final proxies = getTestableProxies(widget.group);
-    await delayTest(proxies, widget.group.testUrl);
-    isLock = false;
+    try {
+      final proxies = getTestableProxies(widget.group);
+      await delayTest(proxies, widget.group.testUrl);
+    } finally {
+      isLock = false;
+    }
   }
 
   void _handleChange(String groupName) {

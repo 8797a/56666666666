@@ -87,7 +87,12 @@ Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
       continue;
     }
     appController.setDelay(Delay(url: url, name: name, value: 0));
-    appController.setDelay(await coreController.getDelay(url, name));
+    try {
+      appController.setDelay(await coreController.getDelay(url, name));
+    } catch (e) {
+      commonPrint.log('delay test failed for $name: $e');
+      appController.setDelay(Delay(url: url, name: name, value: -1));
+    }
   }
   appController.addSortNum();
 }

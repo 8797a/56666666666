@@ -54,14 +54,31 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
   }
 
   void scrollToGroupSelected() {
-    final currentGroupName = appController.getCurrentGroupName();
-    _keyMap[currentGroupName]?.currentState?.scrollToSelected();
+    final currentGroup = _getCurrentDisplayedGroup();
+    if (currentGroup == null) {
+      return;
+    }
+    _keyMap[currentGroup.name]?.currentState?.scrollToSelected();
+  }
+
+  Group? _getCurrentDisplayedGroup() {
+    final groups = ref.read(proxiesTabStateProvider).groups;
+    if (groups.isEmpty) {
+      return null;
+    }
+    final index = _tabController?.index ?? 0;
+    if (index < 0 || index >= groups.length) {
+      return groups.first;
+    }
+    return groups[index];
   }
 
   Future<void> delayTestCurrentGroup() async {
-    final currentGroupName = appController.getCurrentGroupName();
-    final currentState = _keyMap[currentGroupName]?.currentState;
-    await delayTest(currentState?.testableProxies ?? [], currentState?.testUrl);
+    final currentGroup = _getCurrentDisplayedGroup();
+    if (currentGroup == null) {
+      return;
+    }
+    await delayTest(getTestableProxies(currentGroup), currentGroup.testUrl);
   }
 
   Widget _buildMoreButton() {
@@ -281,7 +298,6 @@ class _ProxyGroupViewState extends ConsumerState<ProxyGroupView> {
   late final ScrollController _controller;
 
   List<Proxy> currentProxies = [];
-  List<Proxy> testableProxies = [];
   String? testUrl;
 
   @override
@@ -330,7 +346,6 @@ class _ProxyGroupViewState extends ConsumerState<ProxyGroupView> {
     final proxies = getDisplayProxies(group);
     testUrl = group.testUrl;
     currentProxies = proxies;
-    testableProxies = getTestableProxies(group);
     return CommonScrollBar(
       controller: _controller,
       child: GridView.builder(
@@ -383,9 +398,15 @@ class _DelayTestButtonState extends State<DelayTestButton>
       return;
     }
     _controller.forward();
-    await widget.onClick();
-    if (mounted) {
-      _controller.reverse();
+    try {
+      await widget.onClick();
+    } catch (e) {
+      commonPrint.log('delay test current group failed: $e');
+    } finally {
+      if (mounted) {
+        _controller.stop();
+        _controller.reverse();
+      }
     }
   }
 
