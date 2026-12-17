@@ -54,27 +54,33 @@ jobs:
     - name: Check Flutter doctor
       run: flutter doctor -v
 
-    - name: Build Windows amd64
+    - name: Build core and helper
+      run: dart setup.dart windows --arch amd64 --out core --env stable
+
+    - name: Build Windows app
+      shell: pwsh
       run: |
-        echo "=== Starting Windows build ==="
-        dart setup.dart windows --arch amd64 --env stable
-        if (Test-Path dist) {
-          Get-ChildItem -Path dist -Recurse
-        } else {
-          echo "ERROR: dist directory not found"
-          Get-ChildItem -Recurse -Depth 2
-          exit 1
-        }
+        Remove-Item -LiteralPath 'build\windows' -Recurse -Force -ErrorAction SilentlyContinue
+        flutter build windows --release --dart-define-from-file=env.json
       env:
         FLUTTER_BUILD_VERBOSE: "true"
+
+    - name: Collect Windows artifacts
+      shell: pwsh
+      run: |
+        $release = 'build\windows\x64\runner\Release'
+        if (-not (Test-Path -LiteralPath $release)) { throw "Windows build output not found: $release" }
+        New-Item -ItemType Directory -Force -Path 'artifacts' | Out-Null
+        Compress-Archive -Path "$release\*" -DestinationPath 'artifacts\FlClash-Windows-amd64.zip' -Force
+        Get-ChildItem -LiteralPath 'artifacts' -Recurse -File | Select-Object FullName, Length | Out-String -Width 240
 
     - name: Upload Windows artifacts
       uses: actions/upload-artifact@v4
       with:
         name: FlClash-Windows-amd64
-        path: dist/**/*
+        path: artifacts/**
+        if-no-files-found: error
         retention-days: 30
-
   # ---------------------------------------------------------------
   # Android: armeabi-v7a / arm64-v8a / x86_64（分架构 APK）
   # ---------------------------------------------------------------
