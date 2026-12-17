@@ -47,7 +47,7 @@ extension InitControllerExt on AppController {
       );
     };
     updateTray();
-    autoUpdateProfiles();
+    // autoUpdateProfiles(); // Removed: no automatic subscription pull on startup
     // autoCheckUpdate(); // Removed: auto check update functionality
     autoLaunch?.updateStatus(_ref.read(appSettingProvider).autoLaunch);
     if (!_ref.read(appSettingProvider).silentLaunch) {

@@ -40,9 +40,6 @@ class Request {
         final client = HttpClient();
         client.userAgent = appController.ua;
         client.findProxy = (_) => 'DIRECT';
-        client.badCertificateCallback = (_, _, _) => true;
-        client.connectionFactory = (uri, proxyHost, proxyPort) =>
-            startIpv4Connection(uri, proxyHost, proxyPort);
         return client;
       },
     );
@@ -147,7 +144,7 @@ class Request {
               errorMsg.contains('Connection reset')) {
             throw 'Server error: the server is temporarily unavailable.';
           }
-          throw appLocalizations.unknownNetworkError;
+          throw '${appLocalizations.unknownNetworkError} (${e.error.runtimeType})';
         case DioExceptionType.badResponse:
           final message = _parseBadResponseMessage(e.response);
           if (message.isNotEmpty) {

@@ -6,6 +6,7 @@ export 'constant.dart';
 export 'context.dart';
 export 'converter.dart';
 export 'datetime.dart';
+export 'edge_optimize.dart';
 export 'edge_profile_merge.dart';
 export 'file.dart';
 export 'fixed.dart';

@@ -92,7 +92,7 @@ class ApplicationState extends ConsumerState<Application> {
       } else {
         exit(0);
       }
-      _autoUpdateProfilesTask();
+      // _autoUpdateProfilesTask(); // Removed: periodic subscription auto-update (client optimizes entry IPs locally)
       appController.initLink();
       app?.initShortcuts();
     });

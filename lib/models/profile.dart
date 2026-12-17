@@ -292,6 +292,11 @@ extension ProfileExtension on Profile {
     for (final warning in merged.warnings) {
       commonPrint.log(warning, logLevel: LogLevel.warning);
     }
+    // 客户端本机优选：按节点名里的国家代码，换成同国家延迟最低的入口
+    final optimized = await optimizeEdgeProfile(merged.content);
+    for (final line in optimized.logs) {
+      commonPrint.log(line, logLevel: LogLevel.info);
+    }
     await planLimitController.saveFromSubscriptionInfo(
       subscriptionInfo,
       profileId: id,
@@ -303,7 +308,7 @@ extension ProfileExtension on Profile {
       label: label.takeFirstValid([manifest.profileTitle, id.toString()]),
       subscriptionInfo: subscriptionInfo,
       autoUpdateDuration: updateDuration,
-    ).saveFile(Uint8List.fromList(utf8.encode(merged.content)));
+    ).saveFile(Uint8List.fromList(utf8.encode(optimized.content)));
   }
 
   Future<List<EdgeProfileSource>> _fetchEdgeProfiles(

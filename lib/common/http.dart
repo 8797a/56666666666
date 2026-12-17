@@ -125,6 +125,7 @@ Future<ConnectionTask<Socket>> startIpv4Connection(
   String? proxyHost,
   int? proxyPort, {
   SecurityContext? context,
+  bool verifyCertificate = false,
 }) {
   final targetHost = proxyHost ?? uri.host;
   final targetPort = proxyPort ?? uri.port;
@@ -191,7 +192,7 @@ Future<ConnectionTask<Socket>> startIpv4Connection(
               rawSocket,
               host: uri.host,
               context: context,
-              onBadCertificate: (_) => true,
+              onBadCertificate: verifyCertificate ? null : (_) => true,
             );
             if (cancelled) {
               secureSocket.destroy();
@@ -250,8 +251,6 @@ class FlClashHttpOverrides extends HttpOverrides {
     final client = super.createHttpClient(context);
     client.badCertificateCallback = (_, _, _) => true;
     client.findProxy = handleFindProxy;
-    client.connectionFactory = (uri, proxyHost, proxyPort) =>
-        startIpv4Connection(uri, proxyHost, proxyPort, context: context);
     return client;
   }
 }

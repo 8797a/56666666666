@@ -1,0 +1,224 @@
+name: Build Windows / Android / macOS
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  # ---------------------------------------------------------------
+  # Windows: x64 (AMD / Intel 通用)
+  # ---------------------------------------------------------------
+  build-windows:
+    name: Windows amd64
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'beta'
+
+    - name: Setup Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23'
+        cache-dependency-path: core/go.sum
+
+    - name: Setup Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Install Inno Setup
+      run: choco install innosetup -y
+
+    - name: Install dependencies
+      run: flutter pub get
+
+    - name: Install intl_utils
+      run: dart pub global activate intl_utils
+
+    - name: Generate localization
+      run: dart pub global run intl_utils:generate
+
+    - name: Check Flutter doctor
+      run: flutter doctor -v
+
+    - name: Build Windows amd64
+      run: |
+        echo "=== Starting Windows build ==="
+        dart setup.dart windows --arch amd64 --env stable
+        if (Test-Path dist) {
+          Get-ChildItem -Path dist -Recurse
+        } else {
+          echo "ERROR: dist directory not found"
+          Get-ChildItem -Recurse -Depth 2
+          exit 1
+        }
+      env:
+        FLUTTER_BUILD_VERBOSE: "true"
+
+    - name: Upload Windows artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: FlClash-Windows-amd64
+        path: dist/**/*
+        retention-days: 30
+
+  # ---------------------------------------------------------------
+  # Android: armeabi-v7a / arm64-v8a / x86_64（分架构 APK）
+  # ---------------------------------------------------------------
+  build-android:
+    name: Android (arm, arm64, x86_64)
+    runs-on: ubuntu-latest
+    env:
+      # 可选：在仓库 Settings -> Secrets 里配置，即可输出正式签名的 APK。
+      # 不配置则用 debug 签名（包名带 .dev 后缀）。
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # 可选：Firebase 的 google-services.json（base64）。缺省时生成占位文件以便编译通过。
+      GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'beta'
+
+    - name: Setup Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23'
+        cache-dependency-path: core/go.sum
+
+    - name: Install Android NDK
+      run: |
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.0.13004108"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+    - name: Prepare google-services.json
+      run: |
+        if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+        elif [ ! -f android/app/google-services.json ]; then
+          echo '{"project_info":{"project_number":"000000000000","project_id":"placeholder","storage_bucket":"placeholder.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000001","android_client_info":{"package_name":"com.follow.clash"}},"api_key":[{"current_key":"placeholder"}]},{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000002","android_client_info":{"package_name":"com.follow.clash.dev"}},"api_key":[{"current_key":"placeholder"}]}],"configuration_version":"1"}' > android/app/google-services.json
+        fi
+
+    - name: Configure Android signing
+      if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+      run: |
+        echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/keystore.jks
+        {
+          echo "storePassword=$ANDROID_STORE_PASSWORD"
+          echo "keyAlias=$ANDROID_KEY_ALIAS"
+          echo "keyPassword=$ANDROID_KEY_PASSWORD"
+        } >> android/local.properties
+
+    - name: Install dependencies
+      run: flutter pub get
+
+    - name: Install intl_utils
+      run: dart pub global activate intl_utils
+
+    - name: Generate localization
+      run: dart pub global run intl_utils:generate
+
+    - name: Check Flutter doctor
+      run: flutter doctor -v
+
+    - name: Build Android (all ABIs)
+      run: |
+        dart setup.dart android --env stable
+        ls -R dist || { echo "ERROR: dist directory not found"; exit 1; }
+      env:
+        FLUTTER_BUILD_VERBOSE: "true"
+
+    - name: Upload Android artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: FlClash-Android
+        path: dist/**/*
+        retention-days: 30
+
+  # ---------------------------------------------------------------
+  # macOS: Apple 芯片 (arm64) 与 Intel (amd64) 各出一个 dmg
+  # ---------------------------------------------------------------
+  build-macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ arm64, amd64 ]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        channel: 'beta'
+
+    - name: Setup Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.23'
+        cache-dependency-path: core/go.sum
+
+    - name: Install dependencies
+      run: flutter pub get
+
+    - name: Install intl_utils
+      run: dart pub global activate intl_utils
+
+    - name: Generate localization
+      run: dart pub global run intl_utils:generate
+
+    - name: Check Flutter doctor
+      run: flutter doctor -v
+
+    # 核心（Go）按 matrix.arch 交叉编译，app 本体为 universal，
+    # 因此在同一台 Apple 芯片 runner 上即可分别产出两种处理器的 dmg。
+    - name: Build macOS ${{ matrix.arch }}
+      run: |
+        dart setup.dart macos --arch ${{ matrix.arch }} --env stable
+        ls -R dist || { echo "ERROR: dist directory not found"; exit 1; }
+      env:
+        FLUTTER_BUILD_VERBOSE: "true"
+
+    - name: Verify core architecture
+      run: |
+        file libclash/macos/FlClashCore
+
+    - name: Upload macOS artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: FlClash-macOS-${{ matrix.arch }}
+        path: dist/**/*
+        retention-days: 30
